@@ -40,6 +40,9 @@ const ctx = canvas.getContext("2d");
 let landmarker = null;
 let reps = 0;
 let stage = "up"; // "down" になったあと "up" に戻ったら1回
+let smoothKnee = null;   // 平滑化した膝角度
+let downSince = 0;       // down になった時刻
+let lastRepAt = 0;       // 最後にカウントした時刻
 
 // 3点 a-b-c の、b を頂点とする角度（度）を返す
 function angle(a, b, c) {
@@ -89,19 +92,35 @@ function loop() {
         ctx.fill();
       }
       // 左: 腰23 膝25 足首27 / 右: 腰24 膝26 足首28
-      const leftAngle = angle(lm[23], lm[25], lm[27]);
-      const rightAngle = angle(lm[24], lm[26], lm[28]);
-      const knee = (leftAngle + rightAngle) / 2;
+      // 対策1: 関節がはっきり見えているときだけ判定する
+      const points = [lm[23], lm[25], lm[27], lm[24], lm[26], lm[28]];
+      const visible = points.every(p => (p.visibility ?? 1) > 0.5);
+      if (visible) {
+        const leftAngle = angle(lm[23], lm[25], lm[27]);
+        const rightAngle = angle(lm[24], lm[26], lm[28]);
+        const rawKnee = (leftAngle + rightAngle) / 2;
+        // 対策2: 角度を平滑化して、一瞬のブレを無視する
+        smoothKnee = smoothKnee === null ? rawKnee : smoothKnee * 0.7 + rawKnee * 0.3;
+        const knee = smoothKnee;
+        const now = performance.now();
 
-      if (knee < 100) stage = "down";
-      if (knee > 160 && stage === "down") {
-        stage = "up";
-        reps += 1;
+        if (knee < 100 && stage === "up") {
+          stage = "down";
+          downSince = now;
+        }
+        // 対策3: しゃがみが0.3秒以上続き、前のカウントから0.8秒以上空いたときだけ数える
+        if (knee > 160 && stage === "down") {
+          stage = "up";
+          if (now - downSince > 300 && now - lastRepAt > 800) {
+            reps += 1;
+            lastRepAt = now;
+          }
+        }
+        document.getElementById("angle").textContent = Math.round(knee);
+        document.getElementById("stage").textContent = stage === "down" ? "しゃがみ中" : "立位";
       }
       document.getElementById("reps").textContent = reps;
       document.getElementById("exp").textContent = reps * 5; // 1回 = 経験値5
-      document.getElementById("angle").textContent = Math.round(knee);
-      document.getElementById("stage").textContent = stage === "down" ? "しゃがみ中" : "立位";
     }
   }
   requestAnimationFrame(loop);
