@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>スクワット検出 試作品</title>
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; text-align: center; }
+  #wrap { position: relative; display: inline-block; max-width: 100%; }
+  video, canvas { width: min(92vw, 560px); border-radius: 12px; }
+  canvas { position: absolute; left: 0; top: 0; }
+  #stats { font-size: 20px; margin: 12px 0; line-height: 1.7; }
+  #reps { font-size: 44px; font-weight: bold; color: #6cf; }
+  button { font-size: 18px; padding: 12px 28px; border: none; border-radius: 12px; background: #2a7; color: #fff; cursor: pointer; }
+  #msg { color: #aaa; font-size: 14px; margin-top: 10px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<h1>スクワット検出 試作品</h1>
+<div id="wrap">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+</div>
+<div id="stats">
+  回数 <span id="reps">0</span> 回 ／ 経験値 <span id="exp">0</span><br>
+  膝の角度 <span id="angle">-</span>° ／ 状態 <span id="stage">-</span>
+</div>
+<button id="startBtn">カメラ開始</button>
+<div id="msg">
+  スマホを少し離れた場所に置いて、全身（腰〜足首）が映るようにしてね。<br>
+  膝の角度が100°未満までしゃがんで、160°以上まで立ち上がると1回カウント。
+</div>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+let landmarker = null;
+let reps = 0;
+let stage = "up"; // "down" になったあと "up" に戻ったら1回
+
+// 3点 a-b-c の、b を頂点とする角度（度）を返す
+function angle(a, b, c) {
+  const rad = Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(a.y - b.y, a.x - b.x);
+  let deg = Math.abs(rad * 180 / Math.PI);
+  if (deg > 180) deg = 360 - deg;
+  return deg;
+}
+
+async function init() {
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  landmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      delegate: "GPU"
+    },
+    runningMode: "VIDEO",
+    numPoses: 1
+  });
+}
+
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: "user", width: 640, height: 480 },
+    audio: false
+  });
+  video.srcObject = stream;
+  await video.play();
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  requestAnimationFrame(loop);
+}
+
+function loop() {
+  if (landmarker && video.readyState >= 2) {
+    const result = landmarker.detectForVideo(video, performance.now());
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (result.landmarks && result.landmarks.length > 0) {
+      const lm = result.landmarks[0];
+      // 関節点を描画
+      ctx.fillStyle = "#6cf";
+      for (const p of lm) {
+        ctx.beginPath();
+        ctx.arc(p.x * canvas.width, p.y * canvas.height, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // 左: 腰23 膝25 足首27 / 右: 腰24 膝26 足首28
+      const leftAngle = angle(lm[23], lm[25], lm[27]);
+      const rightAngle = angle(lm[24], lm[26], lm[28]);
+      const knee = (leftAngle + rightAngle) / 2;
+
+      if (knee < 100) stage = "down";
+      if (knee > 160 && stage === "down") {
+        stage = "up";
+        reps += 1;
+      }
+      document.getElementById("reps").textContent = reps;
+      document.getElementById("exp").textContent = reps * 5; // 1回 = 経験値5
+      document.getElementById("angle").textContent = Math.round(knee);
+      document.getElementById("stage").textContent = stage === "down" ? "しゃがみ中" : "立位";
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+document.getElementById("startBtn").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  e.target.textContent = "読み込み中…";
+  try {
+    await init();
+    await startCamera();
+    e.target.textContent = "検出中";
+  } catch (err) {
+    document.getElementById("msg").textContent =
+      "エラー: " + err.message + "（カメラはHTTPSまたはlocalhostでのみ使えます）";
+    e.target.disabled = false;
+    e.target.textContent = "カメラ開始";
+  }
+});
+</script>
+</body>
+</html>
